@@ -1,6 +1,8 @@
 # Kindred — Version 1 Specification
 
-Status: draft for review · Last updated: 2026-12-20
+Status: draft for review, revision 2 · Last updated: 2026-12-20
+
+Revision 2: Join My Tree links moved into v1 (screens 3b and 6); a grandparent, aunt or uncle with early heart disease now raises a flag; confirmed decisions marked in Section 10.
 
 Kindred turns what you remember about your family's health into a simple family tree and a one-page summary to bring to your doctor. It runs as a Cloudflare Worker with a D1 database. Version 1 is a demo: it only ever holds made-up families.
 
@@ -41,19 +43,20 @@ A 28-year-old booking their first physical in years. They know "grandpa had a he
 - Deterministic rules, written from published guidelines, that produce "Worth asking your doctor about" flags.
 - A printable one-page doctor summary.
 - Sample made-up families to explore the app. *(Decision.)*
+- **Join My Tree links:** a personal link the user sends to one relative, who gives consent and then adds their own health details (screens 3b and 6). *(Moved into v1 at your request.)*
 
 ### 2.2 Out of scope for v1 (from the brief)
 
 - Login, accounts and saving real people's data.
 - Diagnosis, risk scores or reading genetic test results.
-- Relatives adding to the tree through a shared link.
+- ~~Relatives adding to the tree through a shared link.~~ Moved into v1 (see 2.3).
 - Full clinical pedigree symbols, FHIR export, and more than three conditions.
 
-### 2.3 Conflict in the brief: "Join My Tree" links
+### 2.3 Join My Tree links: resolved
 
-The brief describes personalised "Join My Tree" links (core task and screen 3) **and** lists "relatives adding to the tree through a shared link" as out of scope for v1.
+The brief described Join My Tree links in the core task and screen 3, and also listed "relatives adding to the tree through a shared link" as out of scope. **You confirmed the links are in v1.** They are specified as screen 3b (the user makes and shares a link) and screen 6 (what the relative sees: consent, then their own entries).
 
-**Decision:** the explicit out-of-scope list wins. v1 does **not** ship Join My Tree links, and no button for them appears in the UI (no "coming soon" placeholders). The feature is drafted in [Appendix A](#appendix-a-join-my-tree-links-drafted-for-v11-not-in-v1) so it is ready for v1.1, including the consent flow the brief asks for. **This needs your confirmation** — if you want the links in v1, Appendix A becomes screen 3b and the scope list changes.
+**Tension to keep in mind:** v1 is still a demo with no real personal data, but a relative who opens a link is a real person. So the relative's pages carry the same "please use made-up details" notice, and everything they add is deleted with the sender's demo session. Taking real relatives' real data would need the account and privacy work that is out of scope for v1. *(Decision.)*
 
 ---
 
@@ -68,6 +71,7 @@ The brief says the demo uses made-up families only, there is no login, and no re
 - **What is stored.** *(Decision.)* Only the confirmed, structured fields (who, condition, age, sureness). The raw text the user typed is **not** stored in D1 and **not** written to logs.
 - **AI key.** The model API key is a Worker secret. It never appears in client code, responses, the repository or logs.
 - **Repository.** Contains only made-up sample families and synthetic test sentences.
+- **Join My Tree links.** *(Decisions.)* Each link is a random 128-bit token in the URL, tied to one relative in one session. It expires after 14 days, or earlier if the sender cancels it or the session is deleted. A relative's activity on the link counts as use of the session, so it resets the 7-day deletion clock. Link pages send no referrer, are marked `noindex`, and never show the sender's tree.
 
 ---
 
@@ -88,6 +92,11 @@ My family (empty) ──Add a relative──▶ Add a relative ──Save──�
                              Relative details ──Add what you know──▶ Tell us what you know
                                    │
              Family tree ──Make my doctor summary──▶ Doctor summary ──Print──▶ (browser print)
+
+Relative details / Tell us what you know ──Ask them to add it──▶ Join My Tree link (3b) ──share sheet──▶ relative
+
+Relative opens link ──▶ Join My Tree: consent (6) ──I agree──▶ Join My Tree: their details (6) ──▶ sender's tree updates
+                                              └──No thanks──▶ nothing saved
 ```
 
 ### Screen 1 — My family (empty state)
@@ -151,6 +160,7 @@ Opened either for one relative (from screen 2 or from their card) or from the tr
 - A large text box. Placeholder: "e.g. my grandpa had a heart attack at 60".
 - Hint: "Rough ages are fine — 'in his 50s' works. You can text family and come back."
 - Button: **Check what I wrote**.
+- When opened for one relative (not for You): a secondary link under the text box, **Don't know? Ask {Name} to add it themselves**, which opens screen 3b.
 - Below, after the AI responds: one **confirm card** per fact it found. *(Decision: one sentence can yield several cards, up to 3.)*
 
 **Confirm card** (modelled on a bank app's "Is this right?" transaction card)
@@ -190,6 +200,43 @@ Opened either for one relative (from screen 2 or from their card) or from the tr
 - AC3.8 Each demo session can make at most 30 AI requests per hour; over that, the manual form is shown with "Let's enter this one by hand." *(Decision: rate limit.)*
 - AC3.9 The same relative can't have the same condition twice; confirming a duplicate updates the existing entry and says "Updated."
 - AC3.10 After Confirm, the user can type another fact or tap **Done** to return to the tree.
+- AC3.11 The **Ask {Name} to add it themselves** link appears only when a single relative is chosen, and opens screen 3b for that relative.
+
+### Screen 3b — Join My Tree link (the user's side)
+
+Opened from screen 3 or from a relative's expanded card.
+
+**Content**
+- Heading: "Ask {Name} to add their own details"
+- One line: "We'll make a private link just for {Name}. They'll see what they're being asked to share and choose whether to agree. They won't see the rest of your tree."
+- Field **How should we introduce you?** (required, up to 30 characters, placeholder "e.g. Sam"). Remembered for later links. *(Decision: the relative needs to know who asked, and there are no accounts to take a name from.)*
+- Primary button: **Make the link**.
+- After the link is made:
+  - The link, with **Share** (opens the phone's share sheet, so it can go by text message) and **Copy link**.
+  - A ready-to-send message the user can edit before sharing: "Hi Mom, I'm putting together our family health history for my doctor. Could you add yours? It takes a couple of minutes: {link}" *(Decision: suggested message copy.)*
+  - "This link works for 14 days." and a **Cancel this link** button.
+
+Kindred never sends texts or emails itself. *(Decision.)*
+
+**Link status on the relative's card** *(Decision: three statuses)*
+- **Link sent** — made, not yet answered.
+- **Shared** — the relative agreed and has added details.
+- **Not shared** — the relative said no, withdrew, or the link expired. Kindred deliberately does not say which, so nobody feels pressured. *(Decision.)*
+
+**User stories**
+- As a user texting my mom for details, I want to send her a link so she can fill it in herself, so I don't have to relay every answer.
+- As a user, I want a ready-made message to send with the link, so asking feels easy and not clinical.
+- As a user, I want to see whether my mom has added anything, so I know when to make my summary.
+- As a user, I want to cancel a link I sent by mistake.
+
+**Acceptance criteria**
+- AC3b.1 A link can only be made for a relative already in the tree, never for You.
+- AC3b.2 Each relative has at most one working link; making a new one cancels the old one.
+- AC3b.3 The link token is at least 128 bits of randomness and is not derived from any ID.
+- AC3b.4 **Share** opens the native share sheet where the browser supports it; otherwise the link and message are copied, with "Copied."
+- AC3b.5 A cancelled or expired link shows the relative the "This link isn't working any more" page (screen 6) and accepts no data.
+- AC3b.6 The card's status changes to **Shared** within a few seconds of the relative's first confirmed entry, the next time the tree loads or refreshes.
+- AC3b.7 Making links counts toward the 20-relative cap only through the relative already in the tree; links don't create people.
 
 ### Screen 4 — Family tree
 
@@ -207,14 +254,16 @@ Opened either for one relative (from screen 2 or from their card) or from the tr
 **Person card (expanded, on tap)**
 - Each condition with age, "about" marker and sureness, each with an **Edit** and **Remove** link.
 - **Add what you know** (opens screen 3 for this person).
+- **Ask {Name} to add it themselves** (opens screen 3b), with the link status if a link exists.
+- Entries the relative added themselves are marked "Added by {Name}". The user can see them but not edit or remove them; only the relative can. *(Decision.)* If the user removes the whole person, those entries go too.
 - **Edit name or relationship**, **Remove this person** (asks to confirm).
 
 **Flags panel** (below the tree)
 - Heading: "Worth asking your doctor about"
 - One item per flag, e.g.:
   > **Early heart disease on your dad's side.**
-  > Your dad had heart disease at 50. When a father has it before 55, guidelines say it's worth mentioning when your doctor checks your heart health.
-  > Source: 2018 AHA/ACC Guideline on the Management of Blood Cholesterol.
+  > Your grandpa on your dad's side had a heart attack at 52. Heart disease before 55 in a man in your family is worth mentioning when your doctor checks your heart health.
+  > Source: see rule `heart_sdr_male_under_55` in 6.2.
 - If no flags: "Nothing here stands out under the guidelines Kindred checks. It's still good to share this with your doctor." *(Decision: copy.)*
 - **Details worth finding out** (gap prompts, see 6.3), e.g. "Find out how old your mom was when she was diagnosed with colorectal cancer — the age changes what doctors suggest." *(Decision: gap prompts.)*
 - Primary button: **Make my doctor summary**.
@@ -233,6 +282,8 @@ Opened either for one relative (from screen 2 or from their card) or from the tr
 - AC4.5 No text anywhere in the app contains "high risk", "risk score", "danger", "warning", "alarming" or "diagnosis" (enforced by a test over UI strings and rule texts).
 - AC4.6 Coral is used for flag markers and flag-panel borders only, never as body-text colour (see 7.2).
 - AC4.7 Removing a person removes their conditions and any flags that depended only on them.
+- AC4.9 With the sample family that includes a paternal grandfather with heart disease at 52, the flags panel shows "Early heart disease on your dad's side".
+- AC4.10 Entries marked "Added by {Name}" have no Edit or Remove links for the user.
 - AC4.8 Tap targets are at least 44 × 44 px.
 
 ### Screen 5 — Doctor summary
@@ -243,7 +294,7 @@ Reads like Apple Health's shareable summary: short sections, plain labels, nothi
 1. Title: "Family health history" and the date. No patient name field. *(Decision: no name, to avoid real data.)*
 2. **Worth asking about** — the flags, each with one-line reason and source.
 3. **Questions to ask** — 3 to 5 numbered questions (see 6.4).
-4. **Family tree** — a compact version of the tree: every relative with conditions and ages; relatives with nothing recorded shown as "nothing known".
+4. **Family tree** — a compact version of the tree: every relative with conditions and ages; relatives with nothing recorded shown as "nothing known". Entries a relative added themselves are marked "(from {Name})", so the doctor knows it came first-hand. *(Decision.)*
 5. **Good to know** — gap prompts (if any) and "Entries marked 'not sure' are the person's best recollection."
 6. Footer: "Made with Kindred from what the patient remembers. This is not a diagnosis. Guidelines checked: {list of sources}." *(Decision: footer copy.)*
 
@@ -261,6 +312,52 @@ Reads like Apple Health's shareable summary: short sections, plain labels, nothi
 - AC5.4 Print output is black-and-white readable: flags are distinguishable without colour (they carry a text label and a border).
 - AC5.5 On screen at 375 px, the summary needs no horizontal scrolling.
 - AC5.6 The page contains no interactive controls when printed.
+
+### Screen 6 — Join My Tree (what the relative sees)
+
+Opened by a relative from the link made on screen 3b. They do not need an account and never see the sender's tree. *(Decision.)*
+
+**6a. Consent (always first)**
+- Heading: "{Sender} asked you to add your health details"
+- "{Sender} is putting together a family health history to take to their doctor. They added you as their {relationship in the relative's words, e.g. 'mom'}."
+- **What you'd share:** "Whether you've had heart disease, type 2 diabetes or colorectal cancer, and roughly how old you were. Nothing else."
+- **Who sees it:** "Only {Sender}, in Kindred and on the page they print for their doctor."
+- **Your choices:** "You can skip anything. You can remove what you shared at any time using this same link."
+- Demo notice: "This is a demo of Kindred. Please use made-up details, not your real health information."
+- Buttons, equal size, neither pre-selected: **I agree to share** / **No thanks**.
+- After **No thanks**: "No problem — nothing was shared." Nothing is saved. *(Decision: declining is final for that link; the sender can make a new one.)*
+
+**6b. Add your details** (after agreeing)
+- Heading: "Your health details for {Sender}"
+- The same text box and confirm cards as screen 3, but always about the relative themselves: "Who" is fixed to them and not shown as a choice. Placeholder: "e.g. I was told I had type 2 diabetes at 48".
+- Under the text box, three plain checkboxes as a quick alternative to typing, one per condition, each with an optional age. *(Decision: a tap-only path for relatives less comfortable typing.)*
+- A **None of these** button that records "nothing to add" so the sender's card shows **Shared** with "No conditions". *(Decision.)*
+- A list of what they've shared so far, each with **Edit** and **Remove**.
+- **Remove everything I shared** (asks to confirm). This withdraws consent and deletes their entries.
+- **Done** shows: "Thank you. {Sender} will see this the next time they open their family tree."
+
+**6c. Link not working**
+- Shown for expired, cancelled or unknown links and after the session is deleted: "This link isn't working any more. If {Sender} still wants your details, they can send you a new one." Where the sender is unknown, just "This link isn't working any more." No other information is revealed.
+
+**What the relative can add** *(Decision)*: only their own health details, as the brief says ("their own data"). They cannot add or change details about other relatives, even ones they know about (for example, Mom adding Grandpa's age). That is a natural next step but would need its own consent design.
+
+**User stories**
+- As a relative who got a link from my child, I want to see exactly who asked, what they want and who will see it before I agree, so I'm comfortable sharing.
+- As a relative, I want to say no without awkwardness, so I don't feel pushed.
+- As a relative, I want to tick a box or type a sentence, whichever is easier for me.
+- As a relative, I want to change or remove what I shared later, so I stay in control.
+
+**Acceptance criteria**
+- AC6.1 Opening a working link always shows 6a first; no entry form is reachable until **I agree to share** is tapped.
+- AC6.2 Consent is recorded with the time and the version of the consent wording shown.
+- AC6.3 **No thanks** saves nothing about the relative and sets the sender's link status to **Not shared**.
+- AC6.4 The relative's pages show no other person's name, conditions or the tree; the API for link pages returns only the relative's own entries.
+- AC6.5 A link can create or change entries only for its own relative, enforced on the server.
+- AC6.6 Entries added through a link are saved with `entered_via = relative_self` and appear on the sender's tree marked "Added by {Name}".
+- AC6.7 **Remove everything I shared** deletes the relative's self-entered entries, records the withdrawal time, updates any flags that depended only on them, and sets the status to **Not shared**.
+- AC6.8 Entries the sender had added about that relative before the link are not shown to the relative and are not changed by them. *(Decision: the sender's own notes and the relative's entries are kept separately; if both exist for the same condition, the tree shows the relative's entry, labelled, and the sender's is kept underneath as "You noted".)*
+- AC6.9 AI parsing on link pages has the same 500-character limit and 8-second fallback as screen 3, and counts toward the sender's 30-per-hour limit.
+- AC6.10 Link pages use the same look, tone and words-to-avoid rules as the rest of the app, and send `Referrer-Policy: no-referrer` and `X-Robots-Tag: noindex`.
 
 ---
 
@@ -303,15 +400,37 @@ Table and column names are indicative; the build plan may refine them.
 | age_at_onset | integer null | null = unknown |
 | age_is_approximate | integer | 1 for "about" |
 | certainty | text | `sure`, `think_so`, `not_sure` |
-| entered_via | text | `ai_confirmed`, `manual` |
+| entered_via | text | `ai_confirmed`, `manual`, `relative_self` |
 | updated_at | integer | |
+
+**invite_links** *(Join My Tree)*
+| column | type | notes |
+|---|---|---|
+| token_hash | text PK | SHA-256 of the token; the token itself is not stored *(Decision)* |
+| person_id | text FK | the relative this link is for |
+| sender_label | text | "How should we introduce you?", ≤30 chars |
+| created_at | integer | |
+| expires_at | integer | created_at + 14 days |
+| cancelled_at | integer null | |
+
+**consents** *(Join My Tree)*
+| column | type | notes |
+|---|---|---|
+| id | text PK | |
+| person_id | text FK | |
+| link_token_hash | text FK | |
+| decision | text | `agreed`, `declined` |
+| decided_at | integer | |
+| consent_text_version | text | which wording they saw |
+| nothing_to_add | integer | 1 if they tapped "None of these" |
+| withdrawn_at | integer null | |
 
 **rules** (see Section 6)
 | column | type | notes |
 |---|---|---|
 | id | text PK | e.g. `crc_fdr_under_60` |
 | condition_code | text | |
-| relative_degree | integer | max degree that counts |
+| relative_degree | integer | the degree that counts: 1 or 2 |
 | relative_sex | text | `any`, `male`, `female` |
 | age_cutoff | integer null | onset must be **below** this; null = any age |
 | min_relatives | integer | e.g. 2 for "two or more" |
@@ -342,20 +461,34 @@ Ordinary code applies the rules table to the confirmed data. The AI never decide
 | `heart_fdr_male_under_55` | Heart disease | Male first-degree relative | before 55 | 1 | 2018 AHA/ACC Guideline on the Management of Blood Cholesterol (family history of premature ASCVD as a risk-enhancing factor) |
 | `heart_fdr_female_under_65` | Heart disease | Female first-degree relative | before 65 | 1 | Same as above |
 | `t2d_fdr_any_age` | Type 2 diabetes | First-degree relative | any age | 1 | American Diabetes Association, *Standards of Care in Diabetes*, Section 2 (current edition) |
+| `heart_sdr_male_under_55` | Heart disease | Male second-degree relative (grandfather, uncle) | before 55 | 1 | Scheuner MT et al., "Family history: a comprehensive genetic risk assessment method for the chronic conditions of adulthood", *American Journal of Medical Genetics*, 1997 — the family-history method used in CDC's Family Healthware tool |
+| `heart_sdr_female_under_65` | Heart disease | Female second-degree relative (grandmother, aunt) | before 65 | 1 | Same as above |
 
 Example flag text for `crc_fdr_under_60`:
 - Title: "Colorectal cancer in a close relative before 60"
 - Reason: "Your {relative} had colorectal cancer at {age}. When a parent, brother or sister has it before 60, guidelines suggest screening may start earlier than usual."
 - Question: "My {relative} had colorectal cancer at {age}. When should I start colorectal screening?"
 
-**Second-degree relatives** (grandparents, aunts, uncles) do not trigger any seed rule, because none of these guidelines count them. They still appear on the tree and the summary. *(Decision. Note: this means the brief's example — grandpa's heart attack at 52 — appears on the summary but does **not** raise a flag on its own. Flagging it would need a guideline that supports it.)*
+**Second-degree relatives and heart disease (added at your request).** The 2018 AHA/ACC guideline only counts parents and siblings, so to flag the brief's example (grandpa's heart attack at 52) the two `heart_sdr_*` rules use a different kind of source: a published family-history assessment method (Scheuner et al., 1997) rather than a screening guideline. *(Decision: this source.)* Two things must be checked before launch:
+1. That the method counts a single grandparent, aunt or uncle with early heart disease. My recollection is that it does, at its middle level, but I have not verified it. If it only counts two or more such relatives on the same side, `min_relatives` becomes 2 and the grandpa example alone stops flagging; we'd then need another source or accept that.
+2. That its early-onset ages are 55 for men and 65 for women, as assumed here.
+
+The flag wording for second-degree relatives is softer than for parents and siblings, and never mentions risk levels from the source:
+- Title: "Early heart disease on your {dad's / mom's} side"
+- Reason: "Your {relative} had heart disease at {age}. Heart disease before {55 / 65} in a {man / woman} in your family is worth mentioning when your doctor checks your heart health."
+- Question: "My {relative} had heart disease at {age}. Does that change anything about checking my heart health or cholesterol?"
+
+If a parent or sibling rule and a grandparent rule both fire for heart disease, they are shown as one flag (see grouping, 6.3).
+
+Second-degree relatives raise **no** flags for colorectal cancer or type 2 diabetes. They still appear on the tree and summary. *(Decision.)*
 
 ### 6.3 How the engine treats uncertain data *(Decisions)*
 
 - **Approximate ages** ("about 55") are compared as written. If an "about" age is within 5 years of a cutoff and on the wrong side of it, the engine adds a gap prompt: "Worth checking the exact age — it's close to the age guidelines use."
-- **Unknown ages:** if a rule has an age cutoff and the relative's age is unknown, no flag is raised; a gap prompt asks the user to find out the age.
+- **Unknown ages:** if a rule has an age cutoff and the relative's age is unknown, no flag is raised; a gap prompt asks the user to find out the age, and, if that relative has no link yet, offers **Ask {Name}** (screen 3b). *(Confirmed.)*
 - **"Not sure" entries** still count toward flags; the flag and summary mark them "(not sure)".
-- **Flag grouping:** when several rules fire for the same condition on the same side, they are shown as one flag listing all relatives. Flag titles mention the side when all contributing relatives are on one side ("on your dad's side"); siblings are "in your immediate family".
+- **Relative's own entries win:** if a relative added an entry themselves through a link, the engine uses it instead of the user's entry for the same condition.
+- **Flag grouping:** when several rules fire for the same condition on the same side, they are shown as one flag listing all relatives, with the source of each rule. Flag titles mention the side when all contributing relatives are on one side ("on your dad's side"); siblings are "in your immediate family".
 
 ### 6.4 Doctor questions *(Decisions)*
 
@@ -420,16 +553,16 @@ A file of at least 40 made-up sentences with expected outputs, covering: exact a
 - **Performance:** screens other than AI parsing respond in under 500 ms at the 95th percentile; AI parsing shows a "Reading…" state immediately and times out at 8 s.
 - **Browsers:** current Safari on iOS, Chrome on Android, and current desktop Chrome, Safari, Firefox and Edge.
 - **Logging:** request logs contain no typed text, names or conditions.
-- **Security:** all D1 queries are parameterised; every API call checks the person or condition belongs to the caller's session; output is escaped.
+- **Security:** all D1 queries are parameterised; every API call checks the person or condition belongs to the caller's session (or, on link pages, to the link's relative); output is escaped. Link pages are rate-limited per IP to slow token guessing. *(Decision.)*
 
 ---
 
 ## 10. Decisions not in the brief
 
-Every choice below was made by me to fill a gap in the brief. Please confirm or change.
+Every choice below was made by me to fill a gap in the brief. Items marked **Confirmed** you agreed to in review; items marked **Changed** follow your feedback; everything else still awaits your review.
 
 ### 10.1 Scope and conflicts
-1. **Join My Tree links are not in v1**, because the brief lists them as out of scope while also describing them. Drafted in Appendix A for v1.1. *(Needs your call.)*
+1. **Changed: Join My Tree links are in v1** (screens 3b and 6), resolving the conflict between the brief's core task and its out-of-scope list.
 2. **Demo sessions:** anonymous, cookie-based, no accounts.
 3. **Data deleted 7 days** after last use, plus a **Start over** button.
 4. **Persistent "please use made-up names" notice** on every screen.
@@ -449,10 +582,10 @@ Every choice below was made by me to fill a gap in the brief. Please confirm or 
 16. **Age at death and living/deceased status are not tracked.**
 
 ### 10.3 AI and rules
-17. **The AI only parses text.** Flag titles, reasons and doctor questions come from fixed, reviewed templates in the rules table. The brief says the AI "explains the result"; I narrowed this so no generated medical wording reaches the user. If you want AI-written explanations, they could be added on top of the templates.
+17. **Confirmed: the AI only parses text.** Flag titles, reasons and doctor questions come from fixed, reviewed templates in the rules table, not AI-written explanations.
 18. **Seed rules and sources** as listed in 6.2, to be verified against the publications before launch.
-19. **Second-degree relatives raise no flags** (so the grandpa-at-52 example does not flag on its own).
-20. **Unknown ages raise "find out" prompts** instead of flags.
+19. **Changed: a grandparent, aunt or uncle with early heart disease raises a flag**, sourced to Scheuner et al. 1997 (to be verified, see 6.2). Second-degree relatives still raise no flags for colorectal cancer or diabetes.
+20. **Confirmed: unknown ages raise "find out" prompts** instead of flags.
 21. **"About" ages within 5 years of a cutoff** produce a "check the exact age" prompt.
 22. **"Not sure" entries still count** and are labelled.
 23. **Flags are grouped** by condition and side.
@@ -478,7 +611,7 @@ Every choice below was made by me to fill a gap in the brief. Please confirm or 
 41. **Mobile-first at 375 px.**
 42. **Summary has no patient name**, prints on one Letter or A4 page, and uses the browser's print / Save as PDF rather than a server-generated PDF.
 43. **Summary section order and footer disclaimer** as in screen 5.
-44. **Coral is never used for text** because it fails contrast; flag text is green or near-black.
+44. **Confirmed: coral is never used for text** because it fails contrast; flag text is green or near-black.
 45. **Type sizes, WCAG 2.2 AA target, reduced-motion support.**
 46. **Inter self-hosted** from the Worker.
 47. **Line SVG icons** where needed.
@@ -491,23 +624,19 @@ Every choice below was made by me to fill a gap in the brief. Please confirm or 
 52. **Logs exclude** typed text, names and conditions.
 53. **The front-end framework** is left to the build plan (not decided here).
 
----
-
-## Appendix A — Join My Tree links (drafted for v1.1, not in v1)
-
-Kept here so the design is ready if you move it into scope.
-
-**Flow**
-1. On a relative's card, the user taps **Ask {Name} to add their own details**. Kindred creates a personal link for that one relative (random token, expires in 14 days, single relative).
-2. The user shares it with their phone's share sheet (text message, etc.). Kindred never sends messages itself.
-3. The relative opens the link and first sees a **consent screen**: who asked ("{User's label for themselves} asked you to add your health details to their family tree"), exactly what will be shared (the three conditions and ages, nothing else), that they can skip any question, and two buttons: **I agree to share** / **No thanks**.
-4. Only after agreeing, they see a version of screen 3 limited to themselves. Each confirmed entry is marked "Added by {Name}".
-5. The relative can withdraw: the link page shows **Remove what I shared**, which deletes their entries.
-
-**Data additions:** `invite_links` (token, person_id, expires_at, used_at), `consents` (person_id, agreed_at, withdrawn_at, text_version). `conditions.entered_via` gains `relative_self`.
-
-**Acceptance criteria (draft)**
-- A link opens only the consent screen until consent is given; declining saves nothing.
-- A link can only add or change entries for its own relative, never view the rest of the tree.
-- Withdrawing consent removes that relative's self-entered data and any flags that depended only on it.
-- Expired or used-up links show a calm message and no data.
+### 10.6 Join My Tree (new in revision 2)
+54. **Relatives' pages carry the demo notice** and their data is deleted with the sender's session, because v1 still holds no real data.
+55. **Links:** one working link per relative, 14-day expiry, cancellable, 128-bit token stored only as a hash.
+56. **The sender gives a name to introduce themselves** ("How should we introduce you?"), since there are no accounts.
+57. **A suggested message** to send with the link, editable before sharing.
+58. **Kindred never sends texts or emails**; the phone's share sheet does.
+59. **Three link statuses:** Link sent / Shared / Not shared. "Not shared" covers declined, withdrawn and expired, so the sender can't tell which.
+60. **Declining is final for that link**; the sender can make a new one.
+61. **Relatives add only their own details**, not other relatives' (Mom can't fill in Grandpa's age). A possible next step.
+62. **A tap-only checkbox path** and a **None of these** button for relatives.
+63. **Relatives can edit, remove or withdraw everything** from the same link.
+64. **The sender can't edit relatives' own entries**, only remove the whole person.
+65. **A relative's own entry is used instead of the sender's** for the same condition, with the sender's kept as "You noted".
+66. **The summary marks first-hand entries** "(from {Name})".
+67. **Consent wording is versioned and timestamped.**
+68. **Link pages' AI use counts toward the sender's hourly limit**; link pages are rate-limited per IP.
