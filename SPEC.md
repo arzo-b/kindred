@@ -296,7 +296,7 @@ Reads like Apple Health's shareable summary: short sections, plain labels, nothi
 3. **Questions to ask** — 3 to 5 numbered questions (see 6.4).
 4. **Family tree** — a compact version of the tree: every relative with conditions and ages; relatives with nothing recorded shown as "nothing known". Entries a relative added themselves are marked "(from {Name})", so the doctor knows it came first-hand. *(Decision.)*
 5. **Good to know** — gap prompts (if any) and "Entries marked 'not sure' are the person's best recollection."
-6. Footer: "Made with Kindred from what the patient remembers. This is not a diagnosis. Guidelines checked: {list of sources}." *(Decision: footer copy.)*
+6. Footer: "Made with Kindred from what the patient remembers. It does not diagnose anything. Guidelines checked: {list of sources}." *(Decision: footer copy.)*
 
 **Buttons (screen only, hidden in print):** **Print or save as PDF** (opens the browser print dialog) and **Back to tree**. *(Decision: no server-side PDF; the browser's "Save as PDF" covers it.)*
 
